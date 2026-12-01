@@ -1,0 +1,14 @@
+{
+  "domain": "honeywell_scn10",
+  "name": "Honeywell SCN-10 (Smile Connect)",
+  "codeowners": [
+    "@izgforw4"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/izgforw4/ha-honeywell-scn10",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/izgforw4/ha-honeywell-scn10/issues",
+  "requirements": [],
+  "version": "1.1.0"
+}

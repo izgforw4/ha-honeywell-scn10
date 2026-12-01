@@ -1,0 +1,24 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Honeywell SCN-10",
+        "data": {"host": "Gateway URL", "username": "Username", "password": "Password"}
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the SCN-10 gateway.",
+      "invalid_auth": "The SCN-10 rejected the username or password."
+    },
+    "abort": {"already_configured": "This gateway is already configured."}
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Indoor temperature",
+        "description": "The SCN-10 has no room sensor. Pick indoor temperature sensors; the heating entity shows their average as the current temperature.",
+        "data": {"indoor_sensors": "Indoor temperature sensors"}
+      }
+    }
+  }
+}
