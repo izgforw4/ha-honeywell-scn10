@@ -28,7 +28,7 @@ from .entity import SCN10Entity
 @dataclass(frozen=True, kw_only=True)
 class LevelDescription(NumberEntityDescription):
     field: str
-    setter: Callable[[SCN10Client, str, float], None]
+    setter: Callable[[SCN10Client, str, float], dict[str, float]]
 
 
 ROOM_LEVELS = (
@@ -121,13 +121,12 @@ class SCN10Level(SCN10Entity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         try:
-            await self.hass.async_add_executor_job(
+            levels = await self.hass.async_add_executor_job(
                 self.entity_description.setter, self.coordinator.client, self._room or "", value
             )
         except SCN10Error as exc:
             raise HomeAssistantError(str(exc)) from exc
-        self.coordinator.force_info_refresh()
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_after_level_write(self._room, levels)
 
 
 class SCN10Duration(SCN10Entity, RestoreNumber):

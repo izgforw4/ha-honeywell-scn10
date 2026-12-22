@@ -143,7 +143,6 @@ class SCN10Climate(SCN10Entity, ClimateEntity):
             "active_scenes": active,
             "scene_time_left": remaining,
             "comfort_temperature": self._r.get("desiredTempDay"),
-            "comfort_hi_temperature": self._r.get("desiredTempDay2"),
             "night_temperature": self._r.get("desiredTempNight"),
             "outside_temperature": self.coordinator.data.get("outside"),
             "flow_request": val("request"),
@@ -165,11 +164,10 @@ class SCN10Climate(SCN10Entity, ClimateEntity):
             job, what = client.set_room_comfort, "comfort"
         _LOGGER.info("SCN-10 %s: setting %s temperature to %.1f °C", self._room, what, temp)
         try:
-            await self.hass.async_add_executor_job(job, self._room, temp)
+            levels = await self.hass.async_add_executor_job(job, self._room, temp)
         except SCN10Error as exc:
             raise HomeAssistantError(str(exc)) from exc
-        self.coordinator.force_info_refresh()
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_after_level_write(self._room, levels)
 
     async def _scene(self, scene: str, active: bool, amount: float | None = None) -> None:
         try:

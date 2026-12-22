@@ -372,13 +372,14 @@ class SCN10Client:
         raise SCN10Error(f"The controller did not switch the {scene} scene {'on' if active else 'off'}")
 
     # ------------------------------------------------------------------ writes
-    def set_room_comfort(self, room: str, celsius: float) -> None:
+    def set_room_comfort(self, room: str, celsius: float) -> dict[str, float]:
         """Set the comfort temperature (comfort hi and lo kept equal).
 
         If the new comfort is not above the night temperature, night is lowered
         to 0.5 °C below it, because the controller requires night < comfort.
         """
         self._call(self._set_room_comfort, room, float(celsius))
+        return self.room_list_fields(self.get_room_levels(room))
 
     def _set_room_comfort(self, room: str, c: float) -> None:
         lv = self._room_levels(room)
@@ -392,12 +393,13 @@ class SCN10Client:
             self._save(menu, PID_COMFORT_LO, c)
             self._save(menu, PID_COMFORT_HI, c)
 
-    def set_room_night(self, room: str, celsius: float) -> None:
+    def set_room_night(self, room: str, celsius: float) -> dict[str, float]:
         """Set the night (reduced) temperature.
 
         If it is not below comfort, comfort is raised to 0.5 °C above it.
         """
         self._call(self._set_room_night, room, float(celsius))
+        return self.room_list_fields(self.get_room_levels(room))
 
     def _set_room_night(self, room: str, n: float) -> None:
         lv = self._room_levels(room)
@@ -408,11 +410,22 @@ class SCN10Client:
             self._save(menu, PID_COMFORT_LO, n + 0.5)
         self._save(menu, PID_NIGHT, n)
 
-    def set_hw_day(self, celsius: float) -> None:
-        self._call(self._save, [PID_HOT_WATER, PID_HW_TEMPS], PID_HW_DAY, float(celsius))
+    @staticmethod
+    def room_list_fields(levels: dict[str, float]) -> dict[str, float]:
+        """Wizard levels under the names /api/room/list uses."""
+        return {
+            "desiredTempDay": levels["comfort_hi"],
+            "desiredTempDay2": levels["comfort_lo"],
+            "desiredTempNight": levels["night"],
+        }
 
-    def set_hw_night(self, celsius: float) -> None:
+    def set_hw_day(self, celsius: float) -> dict[str, float]:
+        self._call(self._save, [PID_HOT_WATER, PID_HW_TEMPS], PID_HW_DAY, float(celsius))
+        return {"desiredTempDay": float(celsius)}
+
+    def set_hw_night(self, celsius: float) -> dict[str, float]:
         self._call(self._save, [PID_HOT_WATER, PID_HW_TEMPS], PID_HW_NIGHT, float(celsius))
+        return {"desiredTempNight": float(celsius)}
 
     # ------------------------------------------------------------------ wizard
     def _wiz(self, path: str, params: dict[str, Any]) -> dict[str, Any]:

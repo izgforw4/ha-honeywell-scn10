@@ -9,10 +9,13 @@ packages.
 
 | Entity | What it is |
 |---|---|
-| `climate.<room>` | Target = the setpoint active right now. Setting it changes the level that is active now (comfort or night). Current temperature = average of the indoor sensors you pick in the options (the SCN-10 has no room sensor). Attributes: period, comfort / night levels, outside temperature, flow request, controller state. |
-| `number` Comfort temperature / Night temperature | The two room levels the time programme switches between. Persistent controller parameters. |
-| `water_heater` Hot water | Current tank temperature, target = day setpoint. |
+| `climate.<room>` | **Auto** follows the controller's weekly programme; **Off** switches the controller's Standby scene on (heating off, the controller only guards against frost). Presets: **boost** (heat harder for a while), **eco** (the Honeywell app's "Economy": lowered for a few hours), **away** (Holiday: lowered for days). Target = the setpoint active right now; setting it changes the level that is active now (comfort or night). Current temperature = average of the indoor sensors you pick in the options (the SCN-10 has no room sensor). |
+| `water_heater` Hot water | Current tank temperature, target = day setpoint. Mode **boost** reheats the tank now (the controller's Shower scene), **auto** follows the programme. |
+| `number` Comfort temperature / Night temperature | The two room levels the programme switches between. Persistent controller parameters. |
 | `number` Hot water day / night temperature | Hot-water levels. |
+| `number` Boost / Eco / Away / Hot water boost duration | How long a preset or hot-water boost runs when switched on from HA (minutes, hours, days, minutes). Kept in HA. |
+| `sensor` Mode | One readable line: "Auto - comfort", "Off (frost protection only)", "Boost - 45 min left", ... |
+| `sensor` Schedule | The weekly programme, e.g. "Mon-Fri: night 00:00-06:00, comfort 06:00-22:00, ...". Per-day detail in its attributes. Read only. |
 | `sensor` Setpoint, Period, State, Flow request | Room circuit as the controller sees it. |
 | `sensor` Outside temperature, Boiler temperature / setpoint / burner | From the controller's information pages. |
 | `sensor` Hot water temperature / setpoint / state | Hot-water circuit. |
@@ -26,8 +29,9 @@ night) it computes a **flow request** for the radiators. So a room setpoint of
 by about 3 °C. Use the indoor temperature on the climate entity to judge the
 result.
 
-The time programme lives in the controller (it cannot be read or changed over
-this API). It switches between three levels: comfort hi, comfort lo and night.
+The time programme lives in the controller. The integration reads it (Schedule
+sensor) but does not change it. It switches between three levels: comfort hi,
+comfort lo and night; time outside every programme slot runs at night.
 The integration keeps comfort hi and lo equal and exposes them as one comfort
 temperature. The controller enforces night < comfort lo <= comfort hi; the
 integration moves the other level by 0.5 °C when needed and refuses values
@@ -40,7 +44,16 @@ the controller would not accept.
   HA uses `homeassistant-scn10`, so a browser session does not log HA out.
 * Reads: `/api/room/list` every minute; the Expert-menu information pages
   every 5 minutes.
-* Writes: the Expert wizard (`/api/wizard/*`). It has a single cursor on the
+* Modes and presets: the gateway's scenes (`/api/scene/status|set|duration`).
+  Standby = Off, Boost, Leave = eco, Holiday = away, Shower = hot water boost.
+  Durations are sent as a fraction of the scene's maximum (Holiday: in days).
+  The scene list catches up a few seconds after a write; the integration waits
+  for it. The gateway reports a hot-water boost as roughly 15 minutes shorter
+  than requested.
+* Off is not "no heating at all": in Standby the controller keeps the room at
+  its frost-protection level (here the night temperature), which on a
+  weather-compensated system means a minimal flow temperature.
+* Writes of levels: the Expert wizard (`/api/wizard/*`). It has a single cursor on the
   controller, so all calls are serialized and each write is read back.
 * Writes are persistent controller parameters: do not drive them from tight
   automation loops.

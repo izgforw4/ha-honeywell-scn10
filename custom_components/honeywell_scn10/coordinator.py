@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client import SCN10AuthError, SCN10Client, SCN10Error
@@ -29,6 +31,33 @@ class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def force_info_refresh(self) -> None:
         self._info_at = 0.0
+
+    async def async_after_level_write(self, room: str | None, levels: dict[str, float]) -> None:
+        """Show a written level at once.
+
+        The gateway's room list only catches up with a wizard write after
+        roughly 20 seconds, so a plain refresh would flip the UI back to the
+        old value for a while. The write was read back from the controller
+        already, so patch the data now and refresh properly a bit later.
+        """
+        data = copy.deepcopy(self.data)
+        target = data["hot_water"] if room is None else data["rooms"].get(room)
+        if target is not None:
+            was_night = (
+                room is not None
+                and target.get("desiredTemperature") == target.get("desiredTempNight")
+                and target.get("desiredTempNight") != target.get("desiredTempDay")
+            )
+            target.update(levels)
+            if room is not None:
+                target["desiredTemperature"] = target["desiredTempNight"] if was_night else target["desiredTempDay"]
+            self.async_set_updated_data(data)
+        self.force_info_refresh()
+        async_call_later(self.hass, 30, self._delayed_refresh)
+
+    @callback
+    def _delayed_refresh(self, _now) -> None:
+        self.hass.async_create_task(self.async_request_refresh())
 
     def _fetch(self) -> dict[str, Any]:
         data = self.client.get_rooms()

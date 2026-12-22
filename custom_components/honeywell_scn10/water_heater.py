@@ -87,8 +87,7 @@ class SCN10WaterHeater(SCN10Entity, WaterHeaterEntity):
         if temp is None:
             return
         try:
-            await self.hass.async_add_executor_job(self.coordinator.client.set_hw_day, temp)
+            levels = await self.hass.async_add_executor_job(self.coordinator.client.set_hw_day, temp)
         except SCN10Error as exc:
             raise HomeAssistantError(str(exc)) from exc
-        self.coordinator.force_info_refresh()
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_after_level_write(None, levels)
