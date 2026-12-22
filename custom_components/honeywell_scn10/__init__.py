@@ -10,7 +10,7 @@ from .client import SCN10Client
 from .const import CONF_HOST, DOMAIN, UDID
 from .coordinator import SCN10Coordinator
 
-PLATFORMS = [Platform.CLIMATE, Platform.WATER_HEATER, Platform.SENSOR, Platform.NUMBER]
+PLATFORMS = [Platform.CLIMATE, Platform.WATER_HEATER, Platform.SENSOR, Platform.NUMBER, Platform.SWITCH]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
