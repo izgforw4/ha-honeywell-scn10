@@ -1,4 +1,4 @@
-"""Persistent temperature levels: room comfort / night, hot water day / night."""
+"""Temperature levels (controller parameters) and scene durations (kept in HA)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberEntityDescription, NumberMode
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntity,
+    NumberEntityDescription,
+    NumberMode,
+    RestoreNumber,
+)
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory, UnitOfTemperature
+from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -51,6 +57,31 @@ WATER_LEVELS = (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class DurationDescription(NumberEntityDescription):
+    scene: str
+
+
+DURATIONS = (
+    DurationDescription(
+        key="boost_duration", scene="Boost", name="Boost duration", icon="mdi:fire-circle",
+        native_min_value=30, native_max_value=120, native_step=30, native_unit_of_measurement=UnitOfTime.MINUTES,
+    ),
+    DurationDescription(
+        key="eco_duration", scene="Leave", name="Eco duration", icon="mdi:leaf",
+        native_min_value=1, native_max_value=12, native_step=1, native_unit_of_measurement=UnitOfTime.HOURS,
+    ),
+    DurationDescription(
+        key="away_duration", scene="Holiday", name="Away duration", icon="mdi:airplane",
+        native_min_value=1, native_max_value=60, native_step=1, native_unit_of_measurement=UnitOfTime.DAYS,
+    ),
+    DurationDescription(
+        key="hw_boost_duration", scene="Shower", name="Hot water boost duration", icon="mdi:shower-head",
+        native_min_value=15, native_max_value=240, native_step=15, native_unit_of_measurement=UnitOfTime.MINUTES,
+    ),
+)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator: SCN10Coordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[NumberEntity] = []
@@ -58,6 +89,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         entities += [SCN10Level(coordinator, d, room) for d in ROOM_LEVELS]
     if coordinator.data.get("hot_water"):
         entities += [SCN10Level(coordinator, d, None) for d in WATER_LEVELS]
+    scenes = coordinator.data.get("scenes", {})
+    entities += [SCN10Duration(coordinator, d) for d in DURATIONS if d.scene in scenes]
     async_add_entities(entities)
 
 
@@ -96,3 +129,31 @@ class SCN10Level(SCN10Entity, NumberEntity):
             raise HomeAssistantError(str(exc)) from exc
         self.coordinator.force_info_refresh()
         await self.coordinator.async_request_refresh()
+
+
+class SCN10Duration(SCN10Entity, RestoreNumber):
+    """How long a preset / hot-water boost runs when switched on from HA."""
+
+    entity_description: DurationDescription
+    _attr_mode = NumberMode.BOX
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: SCN10Coordinator, desc: DurationDescription) -> None:
+        super().__init__(coordinator)
+        self.entity_description = desc
+        self._attr_unique_id = f"scn10_{desc.key}"
+        self._attr_name = desc.name
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_number_data()
+        if last is not None and last.native_value is not None:
+            self.coordinator.durations[self.entity_description.scene] = float(last.native_value)
+
+    @property
+    def native_value(self) -> float:
+        return self.coordinator.durations[self.entity_description.scene]
+
+    async def async_set_native_value(self, value: float) -> None:
+        self.coordinator.durations[self.entity_description.scene] = float(value)
+        self.async_write_ha_state()

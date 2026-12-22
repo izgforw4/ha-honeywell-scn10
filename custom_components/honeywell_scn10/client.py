@@ -29,6 +29,7 @@ import json
 import logging
 import re
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -359,9 +360,16 @@ class SCN10Client:
         if active and not self._req("/api/scene/getrooms", {"scene": scene}).get("rooms"):
             raise SCN10Error(f"No room is assigned to the {scene} scene on the controller")
         _LOGGER.info("SCN-10: %s scene %s", scene, "on" if active else "off")
-        self._req("/api/scene/set", {"scene": scene, "active": active, "duration": round(duration, 6)})
-        if bool(self._get_scenes().get(scene, {}).get("isActive")) != active:
-            raise SCN10Error(f"The controller did not switch the {scene} scene {'on' if active else 'off'}")
+        params: dict[str, Any] = {"scene": scene, "active": active}
+        if active:
+            params["duration"] = round(duration, 6)
+        self._req("/api/scene/set", params)
+        # The scene list catches up a few seconds after the write.
+        for _ in range(8):
+            if bool(self._get_scenes().get(scene, {}).get("isActive")) == active:
+                return
+            time.sleep(1.5)
+        raise SCN10Error(f"The controller did not switch the {scene} scene {'on' if active else 'off'}")
 
     # ------------------------------------------------------------------ writes
     def set_room_comfort(self, room: str, celsius: float) -> None:
