@@ -28,9 +28,28 @@ class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._info_at = 0.0
         self._schedules: dict[str, list] = {}
         self.durations: dict[str, float] = dict(DEFAULT_DURATIONS)
+        # Levels written from HA, kept over the gateway's stale room list
+        # until it catches up: {room or None: (until monotonic, {field: value})}.
+        self._pending: dict[str | None, tuple[float, dict[str, float]]] = {}
 
     def force_info_refresh(self) -> None:
         self._info_at = 0.0
+
+    def _apply_pending(self, rooms: dict[str, Any], hot_water: dict[str, Any] | None) -> None:
+        now = time.monotonic()
+        for key, (until, levels) in list(self._pending.items()):
+            target = hot_water if key is None else rooms.get(key)
+            if target is None or now > until or all(target.get(f) == v for f, v in levels.items()):
+                self._pending.pop(key, None)
+                continue
+            was_night = (
+                key is not None
+                and target.get("desiredTemperature") == target.get("desiredTempNight")
+                and target.get("desiredTempNight") != target.get("desiredTempDay")
+            )
+            target.update(levels)
+            if key is not None:
+                target["desiredTemperature"] = target["desiredTempNight"] if was_night else target["desiredTempDay"]
 
     async def async_after_level_write(self, room: str | None, levels: dict[str, float]) -> None:
         """Show a written level at once.
@@ -40,18 +59,11 @@ class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
         old value for a while. The write was read back from the controller
         already, so patch the data now and refresh properly a bit later.
         """
+        old = self._pending.get(room, (0.0, {}))[1]
+        self._pending[room] = (time.monotonic() + 120, {**old, **levels})
         data = copy.deepcopy(self.data)
-        target = data["hot_water"] if room is None else data["rooms"].get(room)
-        if target is not None:
-            was_night = (
-                room is not None
-                and target.get("desiredTemperature") == target.get("desiredTempNight")
-                and target.get("desiredTempNight") != target.get("desiredTempDay")
-            )
-            target.update(levels)
-            if room is not None:
-                target["desiredTemperature"] = target["desiredTempNight"] if was_night else target["desiredTempDay"]
-            self.async_set_updated_data(data)
+        self._apply_pending(data["rooms"], data.get("hot_water"))
+        self.async_set_updated_data(data)
         self.force_info_refresh()
         async_call_later(self.hass, 30, self._delayed_refresh)
 
@@ -69,6 +81,7 @@ class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                     hot_water = room
                 else:
                     rooms[room["name"]] = room
+        self._apply_pending(rooms, hot_water)
         try:
             scenes = self.client.get_scenes()
         except SCN10Error as exc:

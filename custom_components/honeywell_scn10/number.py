@@ -46,12 +46,12 @@ ROOM_LEVELS = (
 WATER_LEVELS = (
     LevelDescription(
         key="hw_day", name="Hot water day temperature", field="desiredTempDay",
-        native_min_value=45.5, native_max_value=65.0, icon="mdi:water-thermometer",
+        native_min_value=30.5, native_max_value=65.0, icon="mdi:water-thermometer",
         setter=lambda c, _room, v: c.set_hw_day(v),
     ),
     LevelDescription(
         key="hw_night", name="Hot water night temperature", field="desiredTempNight",
-        native_min_value=10.0, native_max_value=65.0, icon="mdi:water-thermometer-outline",
+        native_min_value=5.5, native_max_value=65.0, icon="mdi:water-thermometer-outline",
         setter=lambda c, _room, v: c.set_hw_night(v),
     ),
 )

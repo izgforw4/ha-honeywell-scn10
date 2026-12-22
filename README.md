@@ -10,7 +10,7 @@ packages.
 | Entity | What it is |
 |---|---|
 | `climate.<room>` | **Auto** follows the controller's weekly programme; **Off** switches the controller's Standby scene on (heating off, the controller only guards against frost). Presets: **boost** (heat harder for a while), **eco** (the Honeywell app's "Economy": lowered for a few hours), **away** (Holiday: lowered for days). Target = the setpoint active right now; setting it changes the level that is active now (comfort or night). Current temperature = average of the indoor sensors you pick in the options (the SCN-10 has no room sensor). |
-| `water_heater` Hot water | Current tank temperature, target = day setpoint. Mode **boost** reheats the tank now (the controller's Shower scene), **auto** follows the programme. |
+| `water_heater` Hot water | Current tank temperature, target = day setpoint (must stay above the night setpoint). Mode **boost** reheats the tank now (the controller's Shower scene), **auto** follows the programme. Shows **off** while the controller blocks hot water because the heating is Off or Away ("room blocking", hot water then only kept from freezing). |
 | `switch` Hot water boost | Same as the water heater's boost mode, as a plain switch. |
 | `number` Comfort temperature / Night temperature | The two room levels the programme switches between. Persistent controller parameters. |
 | `number` Hot water day / night temperature | Hot-water levels. |

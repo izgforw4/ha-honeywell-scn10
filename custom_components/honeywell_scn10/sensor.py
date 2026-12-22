@@ -50,15 +50,16 @@ def heating_mode(coord: SCN10Coordinator, room: str | None) -> str | None:
     """One readable line: Off / Auto - comfort / Boost - 45 min left / ..."""
     if not coord.data.get("scenes"):
         return None
+    hw = coord.info_of_kind(TXT_HOT_WATER).get("mode")
+    hw_off = ", hot water off" if hw is not None and "blocking" in hw.text else ""
     if coord.scene_active("Standby"):
-        return "Off (frost protection only)"
+        return "Off (frost protection only)" + hw_off
     for scene in (*PRESET_SCENES.values(), "Party"):
         sc = coord.scene(scene)
         if sc.get("isActive"):
             left = sc.get("remaining")
-            if left is None:
-                return SCENE_LABELS[scene]
-            return f"{SCENE_LABELS[scene]} - {left:.0f} {SCENE_UNITS[scene]} left"
+            text = SCENE_LABELS[scene] if left is None else f"{SCENE_LABELS[scene]} - {left:.0f} {SCENE_UNITS[scene]} left"
+            return text + hw_off
     period = room_period(coord.data["rooms"].get(room or "", {}))
     return f"Auto - {period}"
 

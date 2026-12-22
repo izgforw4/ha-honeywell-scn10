@@ -28,7 +28,6 @@ class SCN10WaterHeater(SCN10Entity, WaterHeaterEntity):
 
     _attr_supported_features = WaterHeaterEntityFeature.TARGET_TEMPERATURE | WaterHeaterEntityFeature.OPERATION_MODE
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_min_temp = 45.5
     _attr_max_temp = 65.0
     _attr_target_temperature_step = 0.5
     _attr_unique_id = "scn10_water_heater_hot_water"
@@ -39,12 +38,26 @@ class SCN10WaterHeater(SCN10Entity, WaterHeaterEntity):
         return self.coordinator.data.get("hot_water") or {}
 
     @property
+    def min_temp(self) -> float:
+        """The controller wants the day setpoint above the night setpoint."""
+        night = self._hw.get("desiredTempNight")
+        return float(night) + 0.5 if night is not None else 30.5
+
+    @property
+    def _blocked(self) -> bool:
+        """Hot water is switched off while the heating is Off / Away ("room blocking")."""
+        mode = self.coordinator.info_of_kind(TXT_HOT_WATER).get("mode")
+        return mode is not None and "blocking" in mode.text
+
+    @property
     def operation_list(self) -> list[str]:
         return ["auto", "boost"] if "Shower" in self.coordinator.data.get("scenes", {}) else ["auto"]
 
     @property
     def current_operation(self) -> str:
-        return "boost" if self.coordinator.scene_active("Shower") else "auto"
+        if self.coordinator.scene_active("Shower"):
+            return "boost"
+        return "off" if self._blocked else "auto"
 
     async def async_set_operation_mode(self, operation_mode: str) -> None:
         """boost = the controller's Shower scene: reheat the tank now, for the hot water boost duration."""
@@ -77,6 +90,7 @@ class SCN10WaterHeater(SCN10Entity, WaterHeaterEntity):
             "night_setpoint": self._hw.get("desiredTempNight"),
             "active_setpoint": sp.value if sp else None,
             "state": st.text if st else None,
+            "off_because_heating_is_off_or_away": self._blocked,
             "boost_time_left_min": round(self.coordinator.scene("Shower")["remaining"])
             if self.coordinator.scene_active("Shower") and "remaining" in self.coordinator.scene("Shower")
             else None,
