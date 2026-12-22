@@ -26,10 +26,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 class SCN10WaterHeater(SCN10Entity, WaterHeaterEntity):
     """Target = the day setpoint (the night setpoint is its own number entity)."""
 
-    _attr_supported_features = WaterHeaterEntityFeature.TARGET_TEMPERATURE
+    _attr_supported_features = WaterHeaterEntityFeature.TARGET_TEMPERATURE | WaterHeaterEntityFeature.OPERATION_MODE
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_operation_list = ["auto"]
-    _attr_current_operation = "auto"
     _attr_min_temp = 45.5
     _attr_max_temp = 65.0
     _attr_target_temperature_step = 0.5
@@ -39,6 +37,28 @@ class SCN10WaterHeater(SCN10Entity, WaterHeaterEntity):
     @property
     def _hw(self) -> dict[str, Any]:
         return self.coordinator.data.get("hot_water") or {}
+
+    @property
+    def operation_list(self) -> list[str]:
+        return ["auto", "boost"] if "Shower" in self.coordinator.data.get("scenes", {}) else ["auto"]
+
+    @property
+    def current_operation(self) -> str:
+        return "boost" if self.coordinator.scene_active("Shower") else "auto"
+
+    async def async_set_operation_mode(self, operation_mode: str) -> None:
+        """boost = the controller's Shower scene: reheat the tank now, for the hot water boost duration."""
+        if operation_mode not in ("auto", "boost"):
+            raise HomeAssistantError(f"Unknown hot water mode {operation_mode}")
+        active = operation_mode == "boost"
+        try:
+            await self.hass.async_add_executor_job(
+                self.coordinator.client.set_scene, "Shower", active, self.coordinator.durations["Shower"]
+            )
+        except SCN10Error as exc:
+            raise HomeAssistantError(str(exc)) from exc
+        self.coordinator.force_info_refresh()
+        await self.coordinator.async_request_refresh()
 
     @property
     def native_current_temperature(self) -> float | None:
@@ -57,6 +77,9 @@ class SCN10WaterHeater(SCN10Entity, WaterHeaterEntity):
             "night_setpoint": self._hw.get("desiredTempNight"),
             "active_setpoint": sp.value if sp else None,
             "state": st.text if st else None,
+            "boost_time_left_min": round(self.coordinator.scene("Shower")["remaining"])
+            if self.coordinator.scene_active("Shower") and "remaining" in self.coordinator.scene("Shower")
+            else None,
         }
 
     async def async_set_temperature(self, **kwargs: Any) -> None:

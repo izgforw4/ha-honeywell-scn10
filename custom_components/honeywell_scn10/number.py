@@ -99,7 +99,6 @@ class SCN10Level(SCN10Entity, NumberEntity):
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_native_step = 0.5
     _attr_mode = NumberMode.BOX
-    _attr_entity_category = EntityCategory.CONFIG
 
     def __init__(self, coordinator: SCN10Coordinator, desc: LevelDescription, room: str | None) -> None:
         super().__init__(coordinator)

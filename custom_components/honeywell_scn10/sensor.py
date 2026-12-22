@@ -19,9 +19,10 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .client import TXT_GENERATOR, TXT_HOT_WATER
 from .climate import room_period
-from .const import DOMAIN
+from .const import DOMAIN, PRESET_SCENES
 from .coordinator import SCN10Coordinator
 from .entity import SCN10Entity
+from .schedule import summarize
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -41,6 +42,32 @@ def _info(kind_or_room: str, key: str, *, by_kind: bool = False, text: bool = Fa
     return get
 
 
+SCENE_LABELS = {"Boost": "Boost", "Leave": "Eco", "Holiday": "Away", "Party": "Party"}
+SCENE_UNITS = {"Boost": "min", "Leave": "h", "Party": "h", "Holiday": "days", "Shower": "min"}
+
+
+def heating_mode(coord: SCN10Coordinator, room: str | None) -> str | None:
+    """One readable line: Off / Auto - comfort / Boost - 45 min left / ..."""
+    if not coord.data.get("scenes"):
+        return None
+    if coord.scene_active("Standby"):
+        return "Off (frost protection only)"
+    for scene in (*PRESET_SCENES.values(), "Party"):
+        sc = coord.scene(scene)
+        if sc.get("isActive"):
+            left = sc.get("remaining")
+            if left is None:
+                return SCENE_LABELS[scene]
+            return f"{SCENE_LABELS[scene]} - {left:.0f} {SCENE_UNITS[scene]} left"
+    period = room_period(coord.data["rooms"].get(room or "", {}))
+    return f"Auto - {period}"
+
+
+def schedule_text(coord: SCN10Coordinator, room: str | None) -> str | None:
+    text, _ = summarize(coord.data.get("schedules", {}).get(room or "", []))
+    return text[:255] if text else None
+
+
 TEMP = {
     "device_class": SensorDeviceClass.TEMPERATURE,
     "state_class": SensorStateClass.MEASUREMENT,
@@ -48,6 +75,12 @@ TEMP = {
 }
 
 ROOM_SENSORS = (
+    SCN10SensorDescription(
+        key="mode", name="Mode", unique="mode", icon="mdi:radiator", value=heating_mode,
+    ),
+    SCN10SensorDescription(
+        key="schedule", name="Schedule", unique="schedule", icon="mdi:calendar-clock", value=schedule_text,
+    ),
     SCN10SensorDescription(
         key="setpoint", name="Setpoint", unique="setpoint", icon="mdi:thermometer", **TEMP,
         value=lambda c, r: c.data["rooms"].get(r, {}).get("desiredTemperature"),
@@ -125,3 +158,10 @@ class SCN10Sensor(SCN10Entity, SensorEntity):
     @property
     def native_value(self):
         return self.entity_description.value(self.coordinator, self._room)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.key == "schedule":
+            _, detail = summarize(self.coordinator.data.get("schedules", {}).get(self._room or "", []))
+            return detail or None
+        return None
