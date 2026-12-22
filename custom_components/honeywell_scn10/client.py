@@ -5,6 +5,10 @@ web UI and the old mobile app did.
 
 * ``/api/room/list`` gives the configured rooms and the hot-water circuit with
   their comfort / night setpoints and the setpoint that is active right now.
+* ``/api/scene/*`` switches the controller's scenes: Standby (heating off,
+  frost protection only), Boost, Leave ("Economy"), Party, Holiday and
+  Shower (hot water now). ``/api/room/switchingtimes/get2`` reads the weekly
+  programme.
 * Everything else (outside temperature, flow request, boiler and hot-water
   temperatures, states) and every write goes through the "Expert" wizard API
   (``/api/wizard/*``). The wizard is stateful with a single cursor on the
@@ -45,6 +49,12 @@ PID_COMFORT_LO = "286"
 PID_NIGHT = "273"
 PID_HW_DAY = "1720"
 PID_HW_NIGHT = "1721"
+
+# Scenes ("/api/scene/*"). Standby = heating off (frost protection only),
+# Leave = the app's "Economy", Shower = hot water now. Timed scenes take a
+# duration; Holiday counts in days, the others in minutes or hours.
+TIMED_SCENES = frozenset({"Boost", "Party", "Leave", "Holiday", "Shower"})
+DAY_SCENES = frozenset({"Holiday"})
 
 # Heatcom text ids used to recognise menus and information values.
 TXT_INFORMATION = "190"
@@ -99,6 +109,15 @@ def _sign(token: str, params: dict[str, Any]) -> str:
     return _pbkdf2(_s2c(payload), _s2c(token))
 
 
+def _render(value: Any) -> Any:
+    """Values as the gateway's own JavaScript sends them (and signs them)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (list, tuple)):
+        return str(value[0]) if len(value) == 1 else "[" + ",".join(str(v) for v in value) + "]"
+    return value
+
+
 def temp_key(celsius: float) -> str:
     """Wizard list key for a temperature: 0.5 °C steps, tenths of a degree."""
     return str(int(round(float(celsius) * 2) * 5))
@@ -148,7 +167,7 @@ class SCN10Client:
     def _req(self, path: str, extra: dict[str, Any] | None = None, wiz: bool = False) -> dict[str, Any]:
         if self._token is None:
             self.login()
-        p = dict(extra or {})
+        p = {k: _render(v) for k, v in (extra or {}).items() if v is not None}
         counter = "ereqcount" if wiz else "reqcount"
         p.update(
             {
@@ -289,6 +308,60 @@ class SCN10Client:
             leaf = self._open_leaf([self._room_pid(room), PID_ROOM_SETTINGS], pid)
             out[key] = int(leaf["Wert"]) / 10
         return out
+
+    def get_scenes(self) -> dict[str, dict[str, Any]]:
+        """Scenes by name: {"Standby": {"isActive": bool, "max": .., "remaining": ..}, ...}.
+
+        ``remaining`` is the time left in the scene's own unit (minutes for
+        Boost and Shower, hours for Party and Leave, days for Holiday).
+        """
+        return self._call(self._get_scenes)
+
+    def _get_scenes(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for sc in self._req("/api/scene/status").get("scenes", []):
+            out[sc["name"]] = dict(sc)
+            if sc.get("isActive") and sc["name"] in TIMED_SCENES:
+                try:
+                    raw = float(self._req("/api/scene/duration", {"scene": sc["name"]}).get("duration") or 0)
+                except (SCN10Error, TypeError, ValueError):
+                    continue
+                out[sc["name"]]["remaining"] = raw if sc["name"] in DAY_SCENES else raw * float(sc.get("max") or 1)
+        return out
+
+    def get_schedule(self, room_id: int, room: str) -> list[dict[str, str] | None]:
+        """Weekly programme: day-major list (Monday first), N slots per day, None = empty."""
+        r = self._call(self._req, "/api/room/switchingtimes/get2", {"roomid": room_id, "roomname": room})
+        return r.get("switchingtimes") or []
+
+    def set_scene(self, scene: str, active: bool, amount: float | None = None) -> None:
+        """Switch a scene on or off.
+
+        ``amount`` is the duration in the scene's own unit (see get_scenes).
+        The gateway wants it as a fraction of the scene's maximum, except for
+        Holiday, which takes days; a zero duration is ignored by the gateway.
+        """
+        self._call(self._set_scene, scene, active, amount)
+
+    def _set_scene(self, scene: str, active: bool, amount: float | None) -> None:
+        scenes = self._get_scenes()
+        if scene not in scenes:
+            raise SCN10Error(f"The controller has no {scene} scene")
+        duration: float = 1
+        if active and scene in TIMED_SCENES:
+            if not amount or amount <= 0:
+                raise SCN10ValueError(f"{scene} needs a duration")
+            if scene in DAY_SCENES:
+                duration = float(amount)
+            else:
+                top = float(scenes[scene].get("max") or 1)
+                duration = min(float(amount), top) / top
+        if active and not self._req("/api/scene/getrooms", {"scene": scene}).get("rooms"):
+            raise SCN10Error(f"No room is assigned to the {scene} scene on the controller")
+        _LOGGER.info("SCN-10: %s scene %s", scene, "on" if active else "off")
+        self._req("/api/scene/set", {"scene": scene, "active": active, "duration": round(duration, 6)})
+        if bool(self._get_scenes().get(scene, {}).get("isActive")) != active:
+            raise SCN10Error(f"The controller did not switch the {scene} scene {'on' if active else 'off'}")
 
     # ------------------------------------------------------------------ writes
     def set_room_comfort(self, room: str, celsius: float) -> None:

@@ -11,19 +11,21 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .client import SCN10AuthError, SCN10Client, SCN10Error
-from .const import DOMAIN, INFO_INTERVAL, POLL_INTERVAL
+from .const import DEFAULT_DURATIONS, DOMAIN, INFO_INTERVAL, POLL_INTERVAL
 
 _LOGGER = logging.getLogger(__name__)
 
 
 class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Data: {"rooms": {name: room}, "hot_water": room|None, "info": {...}, "outside": float|None}."""
+    """Data: rooms, hot_water, info (expert pages), outside, scenes, schedules."""
 
     def __init__(self, hass: HomeAssistant, client: SCN10Client) -> None:
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=timedelta(seconds=POLL_INTERVAL))
         self.client = client
         self._info: dict[str, Any] = {}
         self._info_at = 0.0
+        self._schedules: dict[str, list] = {}
+        self.durations: dict[str, float] = dict(DEFAULT_DURATIONS)
 
     def force_info_refresh(self) -> None:
         self._info_at = 0.0
@@ -38,9 +40,16 @@ class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                     hot_water = room
                 else:
                     rooms[room["name"]] = room
+        try:
+            scenes = self.client.get_scenes()
+        except SCN10Error as exc:
+            _LOGGER.warning("SCN-10 scenes not read: %s", exc)
+            scenes = (self.data or {}).get("scenes", {})
         if time.monotonic() - self._info_at > INFO_INTERVAL:
             try:
                 self._info = self.client.get_info()
+                for name, room in rooms.items():
+                    self._schedules[name] = self.client.get_schedule(room["id"], name)
                 self._info_at = time.monotonic()
             except SCN10Error as exc:
                 _LOGGER.warning("SCN-10 information pages not read: %s", exc)
@@ -53,7 +62,14 @@ class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
                 outside = self.client.get_weather().get("temperature")
             except SCN10Error:
                 pass
-        return {"rooms": rooms, "hot_water": hot_water, "info": self._info, "outside": outside}
+        return {
+            "rooms": rooms,
+            "hot_water": hot_water,
+            "info": self._info,
+            "outside": outside,
+            "scenes": scenes,
+            "schedules": dict(self._schedules),
+        }
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
@@ -62,6 +78,12 @@ class SCN10Coordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(f"SCN-10 login rejected: {exc}") from exc
         except SCN10Error as exc:
             raise UpdateFailed(f"SCN-10 update failed: {exc}") from exc
+
+    def scene(self, name: str) -> dict[str, Any]:
+        return (self.data or {}).get("scenes", {}).get(name, {})
+
+    def scene_active(self, name: str) -> bool:
+        return bool(self.scene(name).get("isActive"))
 
     def room_info(self, room: str) -> dict[str, Any]:
         return (self.data or {}).get("info", {}).get(room, {})
